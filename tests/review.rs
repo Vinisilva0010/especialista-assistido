@@ -405,3 +405,38 @@ fn whatever_is_signed_stays_coherent() {
     }
     assert!(signed > 20, "only {signed} sequences reached a signature");
 }
+
+#[test]
+fn rejecting_a_correction_discards_what_depended_on_it() {
+    let mut t = task("r1", "T-101");
+    review::approve_checked(&mut t, 10).unwrap();
+    correct(&mut t, "procedure_code", "50000560");
+    correct(&mut t, "unit_price", "39.00");
+    review::decide(&mut t, "procedure_code", Action::Reject, "", "no", 12).unwrap();
+    assert_eq!(value(&t, "unit_price").0, "42.50");
+}
+
+#[test]
+fn an_old_reason_does_not_cover_a_new_divergence() {
+    let mut t = task("r2", "T-101");
+    correct(&mut t, "authorization_valid_until", "2026-12-30");
+    let dates = value(&t, "service_dates")
+        .0
+        .replace("2026-11-26", "2027-01-05");
+    correct(&mut t, "service_dates", &dates);
+    let key = "authorization_valid_until";
+    assert_eq!(value(&t, key).1, FieldState::Divergent);
+    assert!(review::decide(&mut t, key, Action::Approve, "", "", 12).is_err());
+}
+
+#[test]
+fn a_session_before_the_authorization_reopens_its_date() {
+    let mut t = task("r3", "T-101");
+    review::approve_checked(&mut t, 10).unwrap();
+    let dates = value(&t, "service_dates")
+        .0
+        .replace("2026-11-03", "2026-10-20");
+    correct(&mut t, "service_dates", &dates);
+    assert_eq!(value(&t, "authorization_date").1, FieldState::Divergent);
+    assert!(!decided(&t, "authorization_date"));
+}

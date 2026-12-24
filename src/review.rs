@@ -236,7 +236,7 @@ fn recheck(prep: &Preparation, fields: &mut [Effective]) {
             );
         }
     }
-    if human(fields, "authorization_date") {
+    if human(fields, "authorization_date") || human(fields, "service_dates") {
         let on = value(fields, "authorization_date").unwrap_or_default();
         let dates = dates_in(&value(fields, "service_dates").unwrap_or_default());
         if dates.iter().any(|d| *d < on) {
@@ -403,10 +403,10 @@ pub fn decide(
             }
             let reason = if !reason.trim().is_empty() {
                 text(reason, "A reason")?
-            } else if !earlier.is_empty() {
-                earlier.clone()
             } else if current.field.state == FieldState::Divergent {
                 return Err("A reason to approve over a divergence is required.".into());
+            } else if !earlier.is_empty() {
+                earlier.clone()
             } else {
                 String::new()
             };
@@ -425,7 +425,12 @@ pub fn decide(
     let (seen_state, seen_notes) = (current.field.state, current.field.notes.clone());
     // A correction changes the field itself: remember how it looks afterwards.
     let old_value = prep.field(key).map(|f| f.value.clone()).unwrap_or_default();
-    if action == Action::Correct {
+    let replaces_correction = task
+        .review
+        .decisions
+        .get(key)
+        .is_some_and(|d| d.action == Action::Correct);
+    if action == Action::Correct || (action == Action::Reject && replaces_correction) {
         forget_dependents(&mut task.review, key);
     }
     // Approving a corrected value keeps it a correction.
