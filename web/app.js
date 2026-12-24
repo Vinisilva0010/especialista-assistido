@@ -111,9 +111,9 @@ function renderAccount() {
     h('div', {}, h('span', {}, label), h('strong', {}, value), extra ? h('small', {}, extra) : null);
   $('account').replaceChildren(
     item('By hand', clock(a.hand_seconds), 'guess'),
-    item('Your review', a.review_seconds === null ? 'running' : clock(a.review_seconds)),
+    item('Your review', a.review_seconds === null ? 'running' : clock(a.review_seconds), 'active time'),
     item('Saved', a.saved_cents === null ? '-' : brl(a.saved_cents), `at ${brl(a.clerk_cents_per_hour)}/h, guess`),
-    item('Corrected', `${a.corrected_fields}/${a.prepared_fields}`, `${a.false_ok} false OK`),
+    item('Corrected', `${a.corrected_fields}/${a.prepared_fields}`, `${a.rejected_fields} rejected, ${a.false_ok} false OK`),
     item('Compute', brl(a.compute_cents), 'local rules'),
     item('All finished', brl(saved), `${done.length} of ${app.tasks.length} tasks`),
   );

@@ -38,6 +38,14 @@ fn http_surface_is_closed_by_default() {
     let desk = "X-Review-Desk: 1\r\n";
     let status = |r: &str| r.split_whitespace().nth(1).unwrap().to_string();
 
+    // A client that declares a body and never sends it must not freeze the desk.
+    let mut stalled = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        stalled,
+        "POST /api/tasks/T-101/sign HTTP/1.1\r\nHost: {host}\r\n{desk}Content-Length: 3000\r\n\r\n{{"
+    )
+    .unwrap();
+
     let page = send(port, "GET", "/", &host, "", "");
     assert_eq!(status(&page), "200");
     assert!(page.contains("Content-Security-Policy"));

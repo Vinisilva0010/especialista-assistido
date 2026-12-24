@@ -6,7 +6,7 @@ use crate::prepare::{prepare, FieldState};
 use crate::review::{effective, Action};
 use crate::store::Task;
 use serde::{Deserialize, Serialize};
-use std::{fs, io, io::Write, path::Path};
+use std::{fs, io, path::Path};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Case {
@@ -62,18 +62,22 @@ pub fn cases(task: &Task) -> Vec<Case> {
         .collect()
 }
 
-pub fn append(path: &Path, cases: &[Case]) -> io::Result<()> {
+/// Adds or replaces cases by id, atomically, so a retry never duplicates.
+pub fn upsert(path: &Path, cases: &[Case]) -> io::Result<()> {
     if cases.is_empty() {
         return Ok(());
     }
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
-    for case in cases {
-        writeln!(file, "{}", serde_json::to_string(case)?)?;
+    let mut all = load(path)?;
+    all.retain(|old| !cases.iter().any(|new| new.id == old.id));
+    all.extend_from_slice(cases);
+    let mut text = String::new();
+    for case in &all {
+        text.push_str(&serde_json::to_string(case)?);
+        text.push('\n');
     }
-    Ok(())
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, text)?;
+    fs::rename(tmp, path)
 }
 
 pub fn load(path: &Path) -> io::Result<Vec<Case>> {

@@ -5,6 +5,7 @@
 use crate::docs::{documents_hash, instruction_like, Document, Source};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Ordered from best to worst, so `max` picks the worst state.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -85,12 +86,55 @@ enum Read {
     One(String, Source),
 }
 
+/// Words people type where a value is still missing. Never proof.
+pub fn is_placeholder(value: &str) -> bool {
+    const WORDS: [&str; 13] = [
+        "pending",
+        "pendente",
+        "n/a",
+        "na",
+        "none",
+        "null",
+        "tbd",
+        "unknown",
+        "-",
+        "--",
+        "x",
+        "xxx",
+        "a confirmar",
+    ];
+    WORDS.contains(&value.trim().to_lowercase().as_str())
+}
+
+fn valid_time(s: &str) -> bool {
+    s.split_once(':').is_some_and(|(h, m)| {
+        h.len() == 2
+            && m.len() == 2
+            && h.parse::<u8>().is_ok_and(|h| h < 24)
+            && m.parse::<u8>().is_ok_and(|m| m < 60)
+    })
+}
+
+/// Today in UTC as YYYY-MM-DD: a session after it cannot have happened.
+pub fn date_of(seconds: u64) -> String {
+    let days = (seconds / 86_400) as i64 + 719_468;
+    let era = days / 146_097;
+    let doe = days - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
 fn read(docs: &[Document], doc: &str, key: &str) -> Read {
     let mut all = docs
         .iter()
         .filter(|d| d.name == doc)
         .flat_map(|d| d.values(key))
-        .filter(|(v, _)| !v.is_empty())
+        .filter(|(v, _)| !v.is_empty() && !is_placeholder(v))
         .collect::<Vec<_>>();
     match all.len() {
         0 => Read::Missing,
@@ -129,6 +173,14 @@ fn copied(
             );
         }
         Read::One(value, source) => {
+            let needs_digit = ["card_number", "authorization_code", "procedure_code"];
+            if needs_digit.contains(&key) && !value.chars().any(|c| c.is_ascii_digit()) {
+                f.flag(
+                    rule,
+                    FieldState::Uncertain,
+                    "This does not look like a code.",
+                );
+            }
             if value.contains('?') {
                 f.flag(
                     rule,
@@ -239,6 +291,11 @@ fn sessions(docs: &[Document]) -> Sessions {
         "Front desk total",
         "Note",
     ];
+    let today = date_of(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+    );
     use FieldState::{Divergent, Uncertain};
     let mut out = Sessions {
         counted: Vec::new(),
@@ -259,7 +316,10 @@ fn sessions(docs: &[Document]) -> Sessions {
             None,
         ));
     }
-    for (i, line) in doc.lines.iter().enumerate().skip(1) {
+    for (i, line) in doc.lines.iter().enumerate() {
+        if i == 0 && !line.contains(':') {
+            continue;
+        }
         let key = line.split_once(':').map(|(k, _)| k.trim());
         if line.trim().is_empty() || key.is_some_and(|k| KNOWN.contains(&k) && k != "Session") {
             continue;
@@ -280,11 +340,14 @@ fn sessions(docs: &[Document]) -> Sessions {
             continue;
         };
         let readable = valid_date(date)
-            && [time, professional, council]
+            && valid_time(time)
+            && [professional, council]
                 .iter()
-                .all(|p| !p.is_empty() && !p.contains('?'));
+                .all(|p| !p.is_empty() && !p.contains('?') && !is_placeholder(p));
         let reason = if !readable {
             Some((Uncertain, "is unreadable"))
+        } else if date > today.as_str() {
+            Some((Divergent, "is in the future"))
         } else if signature != "signed" {
             Some((Divergent, "is not signed"))
         } else if period
@@ -333,25 +396,35 @@ struct PriceRow {
     source: Source,
 }
 
-fn price_rows(docs: &[Document], code: &str) -> Vec<PriceRow> {
-    docs.iter()
+/// Readable rows for the code, and rows that mention it but cannot be read.
+fn price_rows(docs: &[Document], code: &str) -> (Vec<PriceRow>, Vec<Source>) {
+    let mut rows = Vec::new();
+    let mut unreadable = Vec::new();
+    for (v, source) in docs
+        .iter()
         .filter(|d| d.name == "prices")
         .flat_map(|d| d.values("Price"))
-        .filter_map(|(v, source)| {
-            let parts: Vec<&str> = v.split('|').map(str::trim).collect();
-            let &[row_code, name, price, validity] = parts.as_slice() else {
-                return None;
-            };
-            let (from, to) = range(validity)?;
-            (row_code == code).then(|| PriceRow {
+    {
+        let parts: Vec<&str> = v.split('|').map(str::trim).collect();
+        let parsed = match parts.as_slice() {
+            &[row_code, name, price, validity] => range(validity)
+                .zip(parse_cents(price).filter(|c| *c > 0))
+                .map(|((from, to), cents)| (row_code, name, cents, from, to)),
+            _ => None,
+        };
+        match parsed {
+            Some((row_code, name, cents, from, to)) if row_code == code => rows.push(PriceRow {
                 name: name.into(),
-                cents: parse_cents(price).unwrap_or(-1),
+                cents,
                 from: from.into(),
                 to: to.into(),
                 source,
-            })
-        })
-        .collect()
+            }),
+            Some((row_code, ..)) if !row_code.contains('?') => {}
+            _ => unreadable.push(source),
+        }
+    }
+    (rows, unreadable)
 }
 
 /// R3, R4: every counted date must fall inside the limits.
@@ -423,6 +496,105 @@ fn require_date(f: &mut Field, rule: &str) {
     }
 }
 
+const FROM_ATTENDANCE: [&str; 4] = [
+    "quantity_performed",
+    "service_dates",
+    "professional",
+    "council_number",
+];
+
+fn flag_all(fields: &mut [Field], keys: &[&str], rule: &str, state: FieldState, note: &str) {
+    for f in fields.iter_mut().filter(|f| keys.contains(&f.key.as_str())) {
+        f.flag(rule, state, note);
+    }
+}
+
+/// The sessions only count if the list is for this patient and procedure.
+fn attendance_identity(docs: &[Document], fields: &mut [Field]) {
+    for (key, other) in [
+        ("Beneficiary", "card"),
+        ("Card number", "card"),
+        ("Procedure code", "authorization"),
+    ] {
+        let state = match (read(docs, "attendance", key), read(docs, other, key)) {
+            (Read::One(a, _), Read::One(b, _)) if a == b => continue,
+            (Read::One(..), Read::One(..)) => FieldState::Divergent,
+            _ => FieldState::Uncertain,
+        };
+        let note = format!("The attendance list does not confirm \"{key}\".");
+        flag_all(fields, &FROM_ATTENDANCE, "R1", state, &note);
+    }
+}
+
+/// A line the rules do not understand may change the claim, so a person reads it.
+fn unread_lines(docs: &[Document], fields: &mut [Field]) {
+    let known: [(&str, &[&str], &[&str]); 4] = [
+        (
+            "card",
+            &["Operator", "Beneficiary", "Card number", "Valid until"],
+            &["card_number", "beneficiary"],
+        ),
+        (
+            "authorization",
+            &[
+                "Operator",
+                "Beneficiary",
+                "Card number",
+                "Authorization code",
+                "Authorized on",
+                "Valid from",
+                "Valid until",
+                "Procedure code",
+                "Procedure name",
+                "Sessions authorized",
+                "Sessions already billed",
+            ],
+            &[
+                "authorization_code",
+                "quantity_authorized",
+                "quantity_performed",
+            ],
+        ),
+        (
+            "attendance",
+            &[
+                "Clinic",
+                "Beneficiary",
+                "Card number",
+                "Procedure code",
+                "Billing period",
+                "Session",
+                "Front desk total",
+            ],
+            &["quantity_performed", "service_dates"],
+        ),
+        ("prices", &["Operator", "Price"], &["unit_price"]),
+    ];
+    for (name, keys, affected) in known {
+        let Some(doc) = docs.iter().find(|d| d.name == name) else {
+            continue;
+        };
+        for (i, line) in doc.lines.iter().enumerate() {
+            let key = line.split_once(':').map(|(k, _)| k.trim());
+            let header = i == 0 && key.is_none();
+            if header || line.trim().is_empty() || key.is_some_and(|k| keys.contains(&k)) {
+                continue;
+            }
+            let note = format!(
+                "Line {} of the {name} document was not interpreted. Read it.",
+                i + 1
+            );
+            for f in fields
+                .iter_mut()
+                .filter(|f| affected.contains(&f.key.as_str()))
+            {
+                f.flag("R11", FieldState::Uncertain, note.clone());
+                f.cite(doc.source(i));
+            }
+        }
+    }
+}
+
 pub fn prepare(docs: &[Document]) -> Preparation {
     use FieldState::{Divergent, Pending, Uncertain};
     let found = sessions(docs);
@@ -480,6 +652,13 @@ pub fn prepare(docs: &[Document]) -> Preparation {
     );
     let mut authorized_on = auth("authorization_date", "Authorized on", "Authorized on", "R4");
     require_date(&mut authorized_on, "R4");
+    if dates.iter().any(|d| *d < authorized_on.value) {
+        authorized_on.flag(
+            "R4",
+            Divergent,
+            "A session happened before the authorization.",
+        );
+    }
     let mut valid_until = auth(
         "authorization_valid_until",
         "Authorization valid until",
@@ -505,7 +684,7 @@ pub fn prepare(docs: &[Document]) -> Preparation {
         &["attendance"],
         "R5",
     );
-    let rows = price_rows(docs, &procedure.value);
+    let (rows, unreadable_prices) = price_rows(docs, &procedure.value);
     let mut procedure_name = auth("procedure_name", "Procedure", "Procedure name", "R5");
     if rows.is_empty() {
         procedure.flag(
@@ -595,9 +774,7 @@ pub fn prepare(docs: &[Document]) -> Preparation {
 
     let covering: Vec<&PriceRow> = rows
         .iter()
-        .filter(|r| {
-            r.cents >= 0 && !dates.is_empty() && dates.iter().all(|d| *d >= r.from && *d <= r.to)
-        })
+        .filter(|r| !dates.is_empty() && dates.iter().all(|d| *d >= r.from && *d <= r.to))
         .collect();
     let mut unit_price = Field::new("unit_price", "Unit price (BRL)");
     let mut price_cents = None;
@@ -625,6 +802,24 @@ pub fn prepare(docs: &[Document]) -> Preparation {
             many.iter().for_each(|r| unit_price.cite(r.source.clone()));
             unit_price.flag("R9", Pending, "Several prices cover these dates.");
         }
+    }
+
+    if !unreadable_prices.is_empty() {
+        unreadable_prices
+            .into_iter()
+            .for_each(|s| unit_price.cite(s));
+        unit_price.flag(
+            "R9",
+            Uncertain,
+            "A price row in the table could not be read.",
+        );
+    }
+    if procedure.state != FieldState::Checked {
+        unit_price.flag(
+            "R9",
+            procedure.state,
+            "The procedure code is not confirmed.",
+        );
     }
 
     let mut total = Field::new("total", "Total (BRL)");
@@ -665,7 +860,7 @@ pub fn prepare(docs: &[Document]) -> Preparation {
     });
     let council = professional("council_number", "Council number", |s| &s.council);
 
-    let fields = [
+    let mut fields = [
         operator,
         card_number,
         beneficiary,
@@ -684,7 +879,14 @@ pub fn prepare(docs: &[Document]) -> Preparation {
     ]
     .into_iter()
     .map(Field::finish)
-    .collect();
+    .collect::<Vec<_>>();
+    attendance_identity(docs, &mut fields);
+    unread_lines(docs, &mut fields);
+    let worst = |key: &str| fields.iter().find(|f| f.key == key).map(|f| f.state);
+    let inputs = worst("quantity_performed").max(worst("unit_price"));
+    if let (Some(state), Some(total)) = (inputs, fields.iter_mut().find(|f| f.key == "total")) {
+        total.state = total.state.max(state);
+    }
 
     Preparation {
         fields,

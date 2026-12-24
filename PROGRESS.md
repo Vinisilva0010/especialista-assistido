@@ -6,6 +6,8 @@
 - Phase 2 done: rules R1-R10 prepare 15 fields with a source each; seeded-state tests in tests/preparation.rs.
 - Phase 3 engine done: approve, correct, reject, sign, export, eval cases and account per task (tests/review.rs).
 - Phases 3-4 interface done: review desk, balloon guide, account strip; visual gate passed (scripts/visual_gate.py).
-- Next: independent security and adversarial review, then demo, pilot package and report.
+- Independent security and adversarial reviews done; reproduced false OKs and approval bypasses fixed with regression tests.
+- Pilot gates not built: per-task deletion and expiry, de-identified evals, reviewer login, timing a real person.
+- Next: demo, pilot package and report.
 - Working branch: feat/especialista-assistido-mvp.
 - Blockers: none for the synthetic build.

@@ -35,7 +35,10 @@ fn main() {
     };
     let data = PathBuf::from(".data");
     let store = Store::open(&data, &PathBuf::from("fixtures/synthetic")).unwrap_or_else(|e| {
-        eprintln!("Could not load local state ({e}). Run: ./scripts/dev.sh --reset");
+        eprintln!(
+            "Could not load local state ({:?}). To delete the local demo state run: ./scripts/dev.sh --reset",
+            e.kind()
+        );
         exit(1)
     });
     let mut store = store;

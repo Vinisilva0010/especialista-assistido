@@ -15,24 +15,19 @@ pub struct Account {
     pub clerk_cents_per_hour: i64,
     pub compute_cents: i64,
     pub setup_seconds: u64,
-    /// From first opening to signature or rejection, idle time included.
+    /// Active time until signature or rejection; long gaps count as 2 minutes.
     pub review_seconds: Option<u64>,
     /// Negative when reviewing cost more than doing it by hand.
     pub saved_cents: Option<i64>,
     pub prepared_fields: usize,
     pub corrected_fields: usize,
+    pub rejected_fields: usize,
     pub false_ok: usize,
 }
 
 pub fn account(task: &Task) -> Account {
-    let end = match task.state {
-        TaskState::Signed => task.review.signature.as_ref().map(|s| s.at),
-        TaskState::Rejected => task.review.rejection.as_ref().map(|r| r.at),
-        _ => None,
-    };
-    let review_seconds = end
-        .zip(task.review.opened_at)
-        .map(|(end, start)| end.saturating_sub(start));
+    let finished = matches!(task.state, TaskState::Signed | TaskState::Rejected);
+    let review_seconds = finished.then_some(task.review.active_seconds);
     // A rejected guide saves nothing: the work still has to be done by hand.
     let saved_cents = review_seconds.map(|r| {
         let hand = if task.state == TaskState::Signed {
@@ -53,7 +48,8 @@ pub fn account(task: &Task) -> Account {
         prepared_fields: task.preparation.as_ref().map_or(0, |p| {
             p.fields.iter().filter(|f| !f.value.is_empty()).count()
         }),
-        corrected_fields: found.len(),
+        corrected_fields: found.iter().filter(|c| c.corrected.is_some()).count(),
+        rejected_fields: found.iter().filter(|c| c.corrected.is_none()).count(),
         false_ok: found.iter().filter(|c| c.was_false_ok()).count(),
     }
 }

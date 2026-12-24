@@ -3,7 +3,9 @@
 //! exported without a signature that still matches documents and values.
 
 use crate::docs::{documents_hash, hex, load_task, Source};
-use crate::prepare::{money, parse_cents, valid_date, Field, FieldState, Preparation};
+use crate::prepare::{
+    date_of, is_placeholder, money, parse_cents, valid_date, Field, FieldState, Preparation,
+};
 use crate::store::{Task, TaskState};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -24,6 +26,9 @@ pub struct Decision {
     pub new_value: String,
     pub reason: String,
     pub at: u64,
+    /// What the person saw. The decision is void if it gets any different.
+    pub seen_state: FieldState,
+    pub seen_notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -45,6 +50,11 @@ pub struct Rejection {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Review {
     pub opened_at: Option<u64>,
+    /// Time spent working on this task, with long gaps capped.
+    #[serde(default)]
+    pub active_seconds: u64,
+    #[serde(default)]
+    pub touched_at: u64,
     pub decisions: BTreeMap<String, Decision>,
     pub signature: Option<Signature>,
     pub rejection: Option<Rejection>,
@@ -60,7 +70,21 @@ pub struct Effective {
     pub correctable: bool,
 }
 
-pub const DERIVED: [&str; 2] = ["total", "service_dates"];
+const IDLE_CAP_SECONDS: u64 = 120;
+
+impl Review {
+    /// Opening a task restarts the clock; each action adds the time since.
+    pub fn touch(&mut self, now: u64, opening: bool) {
+        if self.opened_at.is_none() {
+            self.opened_at = Some(now);
+        } else if !opening {
+            self.active_seconds += now.saturating_sub(self.touched_at).min(IDLE_CAP_SECONDS);
+        }
+        self.touched_at = now;
+    }
+}
+
+pub const DERIVED: [&str; 1] = ["total"];
 const MAX_TEXT: usize = 200;
 
 pub fn effective(prep: &Preparation, review: &Review) -> Vec<Effective> {
@@ -89,7 +113,12 @@ pub fn effective(prep: &Preparation, review: &Review) -> Vec<Effective> {
         e.decision = review
             .decisions
             .get(&e.field.key)
-            .filter(|d| d.new_value == e.field.value)
+            .filter(|d| {
+                d.new_value == e.field.value
+                    && e.field.state <= d.seen_state
+                    && (e.field.state == FieldState::Checked
+                        || e.field.notes.iter().all(|n| d.seen_notes.contains(n)))
+            })
             .cloned();
     }
     out
@@ -111,7 +140,10 @@ fn recheck(prep: &Preparation, fields: &mut [Effective]) {
     let value = |f: &[Effective], k: &str| get(f, k).map(|e| e.field.value.clone());
     let number = |f: &[Effective], k: &str| value(f, k).and_then(|v| v.parse::<u32>().ok());
 
-    if human(fields, "quantity_performed") || human(fields, "quantity_authorized") {
+    if human(fields, "quantity_performed")
+        || human(fields, "quantity_authorized")
+        || human(fields, "service_dates")
+    {
         let performed = number(fields, "quantity_performed");
         let authorized = number(fields, "quantity_authorized");
         match (performed, authorized, prep.billed) {
@@ -131,33 +163,79 @@ fn recheck(prep: &Preparation, fields: &mut [Effective]) {
                 "Authorization balance cannot be verified.".into(),
             ),
         }
-        let proven = prep.field("service_dates").map_or(0, |f| {
-            f.value.split(", ").filter(|d| !d.is_empty()).count() as u32
-        });
-        if human(fields, "quantity_performed") && performed != Some(proven) {
-            flag(
-                fields,
-                "quantity_performed",
-                "R6",
-                FieldState::Divergent,
-                format!("Differs from the {proven} sessions that can be proven."),
-            );
+    }
+    if human(fields, "quantity_performed") || human(fields, "service_dates") {
+        let listed = dates_in(&value(fields, "service_dates").unwrap_or_default());
+        if number(fields, "quantity_performed") != Some(listed.len() as u32) {
+            for key in ["quantity_performed", "service_dates"] {
+                flag(
+                    fields,
+                    key,
+                    "R6",
+                    FieldState::Divergent,
+                    format!("Quantity and {} service dates disagree.", listed.len()),
+                );
+            }
+        }
+        let proven = prep
+            .field("service_dates")
+            .map_or_else(Vec::new, |f| dates_in(&f.value));
+        if listed != proven {
+            for key in ["quantity_performed", "service_dates"] {
+                flag(
+                    fields,
+                    key,
+                    "R6",
+                    FieldState::Divergent,
+                    format!(
+                        "Differs from the {} sessions that can be proven.",
+                        proven.len()
+                    ),
+                );
+            }
         }
     }
-    if human(fields, "authorization_valid_until") {
+    if human(fields, "authorization_valid_until") || human(fields, "service_dates") {
         let until = value(fields, "authorization_valid_until").unwrap_or_default();
-        let dates = value(fields, "service_dates").unwrap_or_default();
-        if dates.split(", ").any(|d| d > until.as_str()) {
+        let dates = dates_in(&value(fields, "service_dates").unwrap_or_default());
+        if dates.iter().any(|d| *d > until) {
             flag(
                 fields,
                 "authorization_valid_until",
                 "R4",
                 FieldState::Divergent,
-                "A session falls after the corrected date.".into(),
+                "A session falls after the authorization end date.".into(),
             );
         }
     }
-    if human(fields, "quantity_performed") || human(fields, "unit_price") {
+    // A changed code or operator voids what was looked up with the old one.
+    if human(fields, "procedure_code") {
+        for key in ["procedure_name", "unit_price"] {
+            if let Some(e) = fields.iter_mut().find(|e| e.field.key == key) {
+                if !e.human_provided {
+                    e.field.value.clear();
+                    e.field.flag(
+                        "R5",
+                        FieldState::Pending,
+                        "The procedure code was changed. Fill this from the price table.",
+                    );
+                }
+            }
+        }
+    }
+    if human(fields, "operator") && !human(fields, "unit_price") {
+        flag(
+            fields,
+            "unit_price",
+            "R9",
+            FieldState::Divergent,
+            "The operator was changed. Check this price belongs to it.".into(),
+        );
+    }
+    if human(fields, "quantity_performed")
+        || human(fields, "unit_price")
+        || human(fields, "procedure_code")
+    {
         let count = number(fields, "quantity_performed");
         let price = value(fields, "unit_price").and_then(|v| parse_cents(&v));
         let inputs = ["quantity_performed", "unit_price"];
@@ -193,6 +271,27 @@ fn recheck(prep: &Preparation, fields: &mut [Effective]) {
             }
         }
     }
+    let inputs = ["quantity_performed", "unit_price"];
+    let states = inputs.iter().filter_map(|k| get(fields, k));
+    let worst = states.map(|e| e.field.state).max();
+    let voided = get(fields, "unit_price").is_some_and(|e| e.field.value.is_empty());
+    if let (Some(worst), Some(total)) = (worst, fields.iter_mut().find(|e| e.field.key == "total"))
+    {
+        if voided {
+            total.field.value.clear();
+        }
+        total.field.state = total.field.state.max(worst);
+    }
+}
+
+fn dates_in(value: &str) -> Vec<String> {
+    let mut dates: Vec<String> = value
+        .split(',')
+        .map(|d| d.trim().to_string())
+        .filter(|d| !d.is_empty())
+        .collect();
+    dates.sort();
+    dates
 }
 
 fn text(value: &str, what: &str) -> Result<String, String> {
@@ -213,7 +312,8 @@ fn validate(key: &str, value: &str) -> Result<(), String> {
         }
         "unit_price" => parse_cents(value).is_some() && !value.starts_with("BRL"),
         "authorization_date" | "authorization_valid_until" => valid_date(value),
-        _ => true,
+        "service_dates" => value.split(',').all(|d| valid_date(d.trim())),
+        _ => !is_placeholder(value),
     };
     ok.then_some(())
         .ok_or_else(|| format!("\"{value}\" is not a valid value for this field."))
@@ -238,7 +338,15 @@ pub fn decide(
     now: u64,
 ) -> Result<(), String> {
     let prep = open_for_review(task)?;
-    let fields = effective(prep, &task.review);
+    let mut fields = effective(prep, &task.review);
+    let mut corrected = get(&fields, key).is_some_and(|e| e.human_provided);
+    // Rejecting a corrected field rejects the field, not just the correction.
+    if corrected && action == Action::Reject {
+        let mut without = task.review.clone();
+        without.decisions.remove(key);
+        fields = effective(prep, &without);
+        corrected = false;
+    }
     let current = get(&fields, key).ok_or("Unknown field.")?;
     let (new_value, reason) = match action {
         Action::Approve => {
@@ -262,7 +370,15 @@ pub fn decide(
         }
         Action::Reject => (current.field.value.clone(), text(reason, "A reason")?),
     };
+    let (seen_state, seen_notes) = (current.field.state, current.field.notes.clone());
+    // A correction changes the field itself: remember how it looks afterwards.
     let old_value = prep.field(key).map(|f| f.value.clone()).unwrap_or_default();
+    // Approving a corrected value keeps it a correction.
+    let action = if corrected && action == Action::Approve {
+        Action::Correct
+    } else {
+        action
+    };
     task.review.decisions.insert(
         key.to_string(),
         Decision {
@@ -271,8 +387,18 @@ pub fn decide(
             new_value,
             reason,
             at: now,
+            seen_state,
+            seen_notes,
         },
     );
+    if action == Action::Correct {
+        let prep = task.preparation.as_ref().ok_or("Not prepared.")?;
+        let after = effective(prep, &task.review);
+        if let (Some(e), Some(d)) = (get(&after, key), task.review.decisions.get_mut(key)) {
+            d.seen_state = e.field.state;
+            d.seen_notes = e.field.notes.clone();
+        }
+    }
     Ok(())
 }
 
@@ -285,6 +411,7 @@ pub fn undo(task: &mut Task, key: &str) -> Result<(), String> {
 /// Approves only the undecided fields whose state is checked.
 pub fn approve_checked(task: &mut Task, now: u64) -> Result<usize, String> {
     let prep = open_for_review(task)?;
+    opened(task)?;
     let keys: Vec<String> = effective(prep, &task.review)
         .into_iter()
         .filter(|e| e.field.state == FieldState::Checked && e.decision.is_none())
@@ -296,7 +423,16 @@ pub fn approve_checked(task: &mut Task, now: u64) -> Result<usize, String> {
     Ok(keys.len())
 }
 
-fn values_hash(prep: &Preparation, review: &Review) -> String {
+fn opened(task: &Task) -> Result<(), String> {
+    task.review
+        .opened_at
+        .map(|_| ())
+        .ok_or_else(|| "Open the task and review it first.".into())
+}
+
+/// An integrity check over documents, values, decisions and signer.
+/// It is unkeyed: it is not a digital signature.
+fn values_hash(prep: &Preparation, review: &Review, signer: &str, role: &str) -> String {
     let values: Vec<(String, String)> = effective(prep, review)
         .into_iter()
         .map(|e| (e.field.key, e.field.value))
@@ -304,6 +440,7 @@ fn values_hash(prep: &Preparation, review: &Review) -> String {
     let mut h = Sha256::new();
     h.update(prep.docs_hash.as_bytes());
     h.update(serde_json::to_vec(&values).unwrap_or_default());
+    h.update(serde_json::to_vec(&(&review.decisions, signer, role)).unwrap_or_default());
     hex(&h.finalize())
 }
 
@@ -330,6 +467,7 @@ pub fn sign(
     now: u64,
 ) -> Result<(), String> {
     let prep = open_for_review(task)?;
+    opened(task)?;
     let signer = text(signer, "Your name")?;
     let role = text(role, "Your role")?;
     if !accept {
@@ -350,9 +488,19 @@ pub fn sign(
             waiting.join(", ")
         ));
     }
+    let fields = effective(prep, &task.review);
+    let count = get(&fields, "quantity_performed").and_then(|e| e.field.value.parse().ok());
+    let dates = get(&fields, "service_dates").map(|e| dates_in(&e.field.value));
+    if count.is_none() || count != dates.as_ref().map(Vec::len) {
+        return Err("Quantity and service dates disagree. Correct one of them.".into());
+    }
+    let today = date_of(now);
+    if dates.iter().flatten().any(|d| *d > today) {
+        return Err("A service date is in the future.".into());
+    }
     documents_unchanged(task)?;
     let prep = task.preparation.as_ref().ok_or("Not prepared.")?;
-    let hash = values_hash(prep, &task.review);
+    let hash = values_hash(prep, &task.review, &signer, &role);
     task.review.signature = Some(Signature {
         signer,
         role,
@@ -391,7 +539,7 @@ pub fn export(task: &Task) -> Result<serde_json::Value, String> {
         .ok_or("Nothing can leave without a recorded human signature.")?;
     documents_unchanged(task)?;
     let prep = task.preparation.as_ref().ok_or("Not prepared.")?;
-    if values_hash(prep, &task.review) != signature.hash {
+    if values_hash(prep, &task.review, &signature.signer, &signature.role) != signature.hash {
         return Err("Values changed after signing. The signature is void.".into());
     }
     let fields: Vec<_> = effective(prep, &task.review)
@@ -402,6 +550,8 @@ pub fn export(task: &Task) -> Result<serde_json::Value, String> {
                 "label": e.field.label,
                 "value": e.field.value,
                 "human_provided": e.human_provided,
+                "state": e.field.state,
+                "notes": e.field.notes,
                 "reason": e.decision.map(|d| d.reason).unwrap_or_default(),
                 "sources": e.field.sources,
             })
@@ -409,7 +559,8 @@ pub fn export(task: &Task) -> Result<serde_json::Value, String> {
         .collect();
     Ok(serde_json::json!({
         "task": task.meta.id,
-        "synthetic_data": true,
+        "synthetic_data": task.meta.synthetic,
+        "input_flags": prep.flags,
         "sent_to_anyone": false,
         "signature": signature,
         "fields": fields,

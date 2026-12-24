@@ -18,11 +18,16 @@ fn task(name: &str, id: &str) -> Task {
     }
     let mut store = Store::open(&root.join("data"), &root.join("fixtures")).unwrap();
     while store.work_one().unwrap() {}
-    store.tasks.remove(0)
+    let mut task = store.tasks.remove(0);
+    task.review.touch(NOW, true);
+    task
 }
 
+/// 2027-01-15, after every synthetic service date.
+const NOW: u64 = 1_800_000_000;
+
 fn sign(t: &mut Task) -> Result<(), String> {
-    review::sign(t, "Test Signer", "Technical lead", true, 100)
+    review::sign(t, "Test Signer", "Technical lead", true, NOW)
 }
 
 fn value(t: &Task, key: &str) -> (String, FieldState) {
@@ -204,4 +209,92 @@ fn a_correction_of_a_flagged_field_is_a_passing_regression_case() {
     .unwrap();
     let found = cases(&t);
     assert!(!found[0].was_false_ok() && found[0].passes());
+}
+
+fn correct(t: &mut Task, key: &str, new: &str) {
+    review::decide(t, key, Action::Correct, new, "checked on paper", 11).unwrap();
+}
+
+fn decided(t: &Task, key: &str) -> bool {
+    review::effective(t.preparation.as_ref().unwrap(), &t.review)
+        .iter()
+        .any(|e| e.field.key == key && e.decision.is_some())
+}
+
+#[test]
+fn an_approval_does_not_survive_a_new_divergence() {
+    let mut t = task("overbill", "T-101");
+    review::approve_checked(&mut t, 10).unwrap();
+    correct(&mut t, "quantity_authorized", "5");
+    assert!(!decided(&t, "quantity_performed") && !decided(&t, "total"));
+    assert_eq!(value(&t, "total").1, FieldState::Divergent);
+    assert!(sign(&mut t).is_err());
+}
+
+#[test]
+fn a_corrected_procedure_code_voids_name_price_and_total() {
+    let mut t = task("code", "T-101");
+    review::approve_checked(&mut t, 10).unwrap();
+    correct(&mut t, "procedure_code", "50000560");
+    for key in ["procedure_name", "unit_price", "total"] {
+        assert_eq!(
+            value(&t, key),
+            (String::new(), FieldState::Pending),
+            "{key}"
+        );
+    }
+    correct(&mut t, "unit_price", "39.00");
+    assert_eq!(value(&t, "total").0, "312.00");
+}
+
+#[test]
+fn quantity_and_dates_must_agree_to_sign() {
+    let mut t = task("dates", "T-101");
+    review::approve_checked(&mut t, 10).unwrap();
+    correct(&mut t, "quantity_performed", "7");
+    for key in ["total", "service_dates"] {
+        review::decide(&mut t, key, Action::Approve, "", "reason", 12).unwrap();
+    }
+    assert!(sign(&mut t).unwrap_err().contains("disagree"));
+    let dates = value(&t, "service_dates").0.replace(", 2026-11-26", "");
+    correct(&mut t, "service_dates", &dates);
+    for key in ["quantity_performed", "total"] {
+        review::decide(&mut t, key, Action::Approve, "", "one was cancelled", 13).unwrap();
+    }
+    sign(&mut t).unwrap();
+}
+
+#[test]
+fn signing_needs_an_opened_task_and_an_unedited_signer() {
+    let mut t = task("opened", "T-101");
+    t.review.opened_at = None;
+    assert!(review::approve_checked(&mut t, 10).is_err());
+    assert!(sign(&mut t).is_err());
+    t.review.touch(NOW, true);
+    review::approve_checked(&mut t, 10).unwrap();
+    sign(&mut t).unwrap();
+    t.review.signature.as_mut().unwrap().signer = "Someone Else".into();
+    assert!(review::export(&t).is_err());
+}
+
+#[test]
+fn review_time_ignores_time_away_and_caps_long_gaps() {
+    let mut r = review::Review::default();
+    r.touch(100, true);
+    r.touch(130, false);
+    r.touch(5_000, true);
+    r.touch(9_000, false);
+    assert_eq!(r.active_seconds, 150);
+}
+
+#[test]
+fn approving_a_corrected_value_keeps_the_correction() {
+    let mut t = task("keep", "T-101");
+    correct(&mut t, "beneficiary", "Carla M. Souza");
+    review::decide(&mut t, "beneficiary", Action::Approve, "", "", 12).unwrap();
+    assert_eq!(value(&t, "beneficiary").0, "Carla M. Souza");
+    assert!(decided(&t, "beneficiary"));
+    review::decide(&mut t, "beneficiary", Action::Reject, "", "unsure", 13).unwrap();
+    assert_eq!(value(&t, "beneficiary").0, "Carla Mendes Souza");
+    assert!(decided(&t, "beneficiary"));
 }

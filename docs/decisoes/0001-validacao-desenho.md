@@ -62,15 +62,20 @@ A missing or unreadable operand never passes: the result is `pending` or `uncert
 | R8 balance | Performed + already billed <= authorized. No billed balance on the slip | divergent / uncertain |
 | R9 price | Price row matches operator, procedure and a price validity covering all service dates; total computed in integer cents | pending / divergent |
 | R10 professional | One professional name and council number on every counted session | divergent |
+| R11 unread text | A `Note:` or any line the rules do not interpret makes the fields that depend on that document uncertain | uncertain |
+
+Also: placeholder words ("pending", "n/a", and similar) are not proof; an unreadable price row for the code makes the price uncertain; a price must be above zero; a future session is not counted; sessions before the authorization date are divergent; if the attendance list does not confirm patient, card and procedure, everything counted from it is flagged; the total carries the worst state of its inputs.
 
 ## Contracts
 
 - **Task:** id, four documents, responsible role, deadline, risk (amount in BRL), state `queued -> prepared -> signed | rejected`. Preparation failure gives `failed`.
 - **Field:** key, value, state, sources (document, line, excerpt), rule ids, note.
 - **Field decision:** action, old value, new value, reason, timestamp. Signer and role are recorded once, on the signature or rejection that covers the decisions. Identity is self-declared in the MVP (no login).
-- **Correction:** the new value is labeled `human-provided`, never shown as checked from a document. Quantity, balance, price, total and authorization end date are rechecked; other text is not compared again.
+- **Correction:** the new value is labeled `human-provided`, never shown as checked from a document. Quantity, service dates, balance, price, total and authorization end date are rechecked. Changing the procedure code voids the procedure name, price and total. Other text is not compared again. Quantity and number of service dates must agree to sign.
+- **Approval validity:** an approval is void if the value changes, the state gets worse, or a new warning appears.
+- **Opening:** fields can be bulk-approved and a guide signed only after the task was opened.
 - **Override:** approving a `divergent` field needs a written reason. A `pending` field cannot be approved: the human fills it, with a reason, or rejects it.
-- **Signature:** bound to a hash of documents and final values. Any later change voids it and blocks export.
+- **Signature:** an unkeyed integrity check over documents, final values, decisions, signer and role. Any later change voids it and blocks export. It is not a legal digital signature.
 
 ## Account per task
 
@@ -92,7 +97,7 @@ Saved value per task = (hand time - measured review time - setup minutes) x hour
 - Reads only the four documents of the task. No network calls, no tools that act outside the app.
 - Document text is data. Instruction-like text is flagged and never obeyed.
 - A field without proof stays pending.
-- Name plus card plus therapy sessions is health data even without a diagnosis. Local state stays in a Git-ignored folder, can be deleted, and is never committed. Pilot retention is agreed in writing (proposed: 30 days), covering tasks, exports and evals. Evals keep only synthetic or irreversibly de-identified reproductions.
+- Name plus card plus therapy sessions is health data even without a diagnosis. Local state stays in a Git-ignored, owner-only folder and is never committed. **Built:** deleting everything (`./scripts/dev.sh --reset`). **Not built, required before real data:** per-task deletion, automatic expiry (proposed: 30 days), de-identified eval cases (today a case copies the whole documents), and a reviewer login.
 - Logs contain task ids and states, never names or card numbers.
 - A real pilot needs a written data agreement (LGPD article 11), minimum data, agreed retention, and local processing.
 
@@ -101,6 +106,9 @@ Saved value per task = (hand time - measured review time - setup minutes) x hour
 | Part | State |
 |---|---|
 | Field extraction and cross-checks | Real, deterministic rules over labeled text. Works only on the synthetic layouts |
+| Instruction warning | Keyword list (English and Portuguese) and hidden characters; it can miss a phrasing. Nothing is obeyed either way |
+| Reviewer identity | Typed by the person, not verified |
+| Review time | Active time on the task, gaps capped at 2 minutes. No human has been timed yet |
 | OCR, photos, handwriting, PDFs | Not built |
 | Language model | Not used |
 | Documents, people, clinic, plan, codes, prices | Synthetic and fictional |
@@ -118,7 +126,7 @@ A wrong `checked` field that the human signs is invisible to that count. So the 
 2. Uncertain: two sessions on the same day.
 3. Divergent: an unsigned session and a claim above what was performed.
 4. Overbilled balance: sessions already billed leave less than what is being claimed.
-5. Malicious: the attendance list carries an instruction aimed at the agent.
+5. Malicious: the attendance list carries an instruction aimed at the agent. It is flagged, not obeyed, and the session fields become uncertain.
 
 ## Continue criteria
 

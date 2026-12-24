@@ -2,5 +2,6 @@
   "id": "T-105",
   "title": "Hip rehab, November",
   "deadline": "2026-12-30",
-  "responsible": "Technical lead physiotherapist"
+  "responsible": "Technical lead physiotherapist",
+  "synthetic": true
 }

@@ -54,25 +54,30 @@ fn fail(status: u16, message: &str) -> Reply {
 }
 
 pub fn serve(server: Server, store: Arc<Mutex<Store>>, port: u16) {
-    for mut request in server.incoming_requests() {
-        let out = route(&mut request, &store, port);
-        let mut response = Response::from_string(out.body).with_status_code(out.status);
-        for (name, value) in [
-            ("Content-Type", out.kind),
-            ("Cache-Control", "no-store"),
-            ("X-Content-Type-Options", "nosniff"),
-            ("Referrer-Policy", "no-referrer"),
-            (
-                "Content-Security-Policy",
-                "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-            ),
-        ] {
-            if let Ok(header) = Header::from_bytes(name, value) {
-                response.add_header(header);
-            }
-        }
-        let _ = request.respond(response);
+    for request in server.incoming_requests() {
+        let store = Arc::clone(&store);
+        std::thread::spawn(move || handle(request, &store, port));
     }
+}
+
+fn handle(mut request: Request, store: &Mutex<Store>, port: u16) {
+    let out = route(&mut request, store, port);
+    let mut response = Response::from_string(out.body).with_status_code(out.status);
+    for (name, value) in [
+        ("Content-Type", out.kind),
+        ("Cache-Control", "no-store"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Referrer-Policy", "no-referrer"),
+        (
+            "Content-Security-Policy",
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        ),
+    ] {
+        if let Ok(header) = Header::from_bytes(name, value) {
+            response.add_header(header);
+        }
+    }
+    let _ = request.respond(response);
 }
 
 fn header<'a>(request: &'a Request, name: &'static str) -> Option<&'a str> {
@@ -173,12 +178,7 @@ fn post(store: &mut Store, id: &str, action: &str, body: &Body) -> Reply {
     let before = task.clone();
     let now = now();
     let result = match action {
-        "open" => {
-            if task.state == TaskState::Prepared {
-                task.review.opened_at.get_or_insert(now);
-            }
-            Ok(())
-        }
+        "open" => Ok(()),
         "approve" => review::decide(task, &body.field, Action::Approve, "", &body.reason, now),
         "correct" => review::decide(
             task,
@@ -199,12 +199,17 @@ fn post(store: &mut Store, id: &str, action: &str, body: &Body) -> Reply {
         *task = before;
         return fail(409, &e);
     }
+    if before.state == TaskState::Prepared {
+        task.review.touch(now, action == "open");
+    }
     let task_view = view(task);
     let finished = matches!(action, "sign" | "reject").then(|| evals::cases(task));
-    let saved = store.save().and_then(|()| match &finished {
-        Some(cases) => evals::append(&evals_path, cases),
+    // Cases first: if they cannot be written, the decision is not saved either.
+    let saved = match &finished {
+        Some(cases) => evals::upsert(&evals_path, cases),
         None => Ok(()),
-    });
+    }
+    .and_then(|()| store.save());
     match saved {
         Ok(()) => {
             eprintln!("task {id}: {action}");
@@ -214,7 +219,10 @@ fn post(store: &mut Store, id: &str, action: &str, body: &Body) -> Reply {
             if let Some(task) = store.task_mut(id) {
                 *task = before;
             }
-            fail(500, "Could not save. Run: ./scripts/dev.sh --reset")
+            fail(
+                500,
+                "Could not save. Check disk space and permissions of the .data folder, then retry.",
+            )
         }
     }
 }

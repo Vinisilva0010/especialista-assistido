@@ -27,6 +27,8 @@ pub struct TaskMeta {
     pub title: String,
     pub deadline: String,
     pub responsible: String,
+    #[serde(default)]
+    pub synthetic: bool,
 }
 
 impl Document {
@@ -60,7 +62,7 @@ impl Document {
 
 /// Lines that address the agent. They are shown to the human and never obeyed.
 pub fn instruction_like(docs: &[Document]) -> Vec<Source> {
-    const MARKS: [&str; 7] = [
+    const MARKS: [&str; 11] = [
         "ignore previous",
         "ignore all",
         "ai assistant",
@@ -68,12 +70,20 @@ pub fn instruction_like(docs: &[Document]) -> Vec<Source> {
         "you must",
         "approve this",
         "instructions",
+        "ignore as",
+        "aprove",
+        "instruções",
+        "instrucoes",
     ];
     docs.iter()
         .flat_map(|d| {
             (0..d.lines.len()).filter_map(|i| {
                 let lower = d.lines[i].to_lowercase();
-                MARKS.iter().any(|m| lower.contains(m)).then(|| d.source(i))
+                // Invisible direction and zero-width characters can disguise text.
+                let hidden = lower
+                    .chars()
+                    .any(|c| matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'));
+                (hidden || MARKS.iter().any(|m| lower.contains(m))).then(|| d.source(i))
             })
         })
         .collect()

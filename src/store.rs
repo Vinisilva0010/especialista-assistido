@@ -4,6 +4,7 @@ use crate::docs::{load_task, Document, TaskMeta};
 use crate::prepare::{prepare, Preparation};
 use crate::review::Review;
 use serde::{Deserialize, Serialize};
+use std::os::unix::fs::PermissionsExt;
 use std::{fs, io, path::Path, path::PathBuf};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -36,6 +37,8 @@ impl Store {
     /// Loads saved state, then queues any fixture that is not in it yet.
     pub fn open(data_dir: &Path, fixtures: &Path) -> io::Result<Self> {
         fs::create_dir_all(data_dir)?;
+        // Local state may hold health data in a pilot: owner access only.
+        fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700))?;
         let state = data_dir.join("state.json");
         let mut tasks: Vec<Task> = match fs::read_to_string(&state) {
             Ok(text) => serde_json::from_str(&text)?,
