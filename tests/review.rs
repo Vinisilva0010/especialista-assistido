@@ -258,7 +258,13 @@ fn quantity_and_dates_must_agree_to_sign() {
     assert!(sign(&mut t).unwrap_err().contains("disagree"));
     let dates = value(&t, "service_dates").0.replace(", 2026-11-26", "");
     correct(&mut t, "service_dates", &dates);
-    for key in ["quantity_performed", "total"] {
+    for key in [
+        "card_number",
+        "authorization_code",
+        "unit_price",
+        "quantity_performed",
+        "total",
+    ] {
         review::decide(&mut t, key, Action::Approve, "", "one was cancelled", 13).unwrap();
     }
     sign(&mut t).unwrap();
@@ -297,4 +303,105 @@ fn approving_a_corrected_value_keeps_the_correction() {
     review::decide(&mut t, "beneficiary", Action::Reject, "", "unsure", 13).unwrap();
     assert_eq!(value(&t, "beneficiary").0, "Carla Mendes Souza");
     assert!(decided(&t, "beneficiary"));
+}
+
+#[test]
+fn a_derived_total_is_never_frozen_as_a_correction() {
+    let mut t = task("frozen", "T-101");
+    review::approve_checked(&mut t, 10).unwrap();
+    correct(&mut t, "unit_price", "99.00");
+    review::decide(&mut t, "total", Action::Approve, "", "", 12).unwrap();
+    review::undo(&mut t, "unit_price").unwrap();
+    assert_eq!(value(&t, "total").0, "340.00");
+    review::approve_checked(&mut t, 13).unwrap();
+    sign(&mut t).unwrap();
+    assert_eq!(cases(&t).len(), 0);
+}
+
+#[test]
+fn corrections_are_checked_too() {
+    let mut t = task("typed", "T-101");
+    review::approve_checked(&mut t, 10).unwrap();
+    assert!(review::decide(&mut t, "unit_price", Action::Correct, "0.00", "x", 11).is_err());
+    correct(&mut t, "beneficiary", "Someone Else");
+    assert_eq!(value(&t, "beneficiary").1, FieldState::Uncertain);
+    correct(&mut t, "authorization_date", "2026-12-20");
+    assert_eq!(value(&t, "authorization_date").1, FieldState::Divergent);
+    correct(&mut t, "unit_price", "43.00");
+    review::decide(&mut t, "total", Action::Approve, "", "", 12).unwrap();
+    correct(&mut t, "procedure_code", "50000560");
+    assert!(!decided(&t, "unit_price") && !decided(&t, "total"));
+    let dates = value(&t, "service_dates")
+        .0
+        .replace("2026-11-05", "2026-11-03");
+    correct(&mut t, "service_dates", &dates);
+    assert_eq!(value(&t, "authorization_code").1, FieldState::Uncertain);
+    assert!(!decided(&t, "authorization_code"));
+    review::decide(&mut t, "beneficiary", Action::Approve, "", "", 13).unwrap();
+    let kept = &t.review.decisions["beneficiary"];
+    assert_eq!(kept.reason, "checked on paper");
+}
+
+/// Random decision sequences must never produce an incoherent signed guide.
+#[test]
+fn whatever_is_signed_stays_coherent() {
+    let base = task("random", "T-101");
+    let keys: Vec<String> = base
+        .preparation
+        .as_ref()
+        .unwrap()
+        .fields
+        .iter()
+        .map(|f| f.key.clone())
+        .collect();
+    let edits = [
+        ("unit_price", "99.00"),
+        ("quantity_performed", "7"),
+        ("quantity_authorized", "5"),
+        ("procedure_code", "50000560"),
+        ("operator", "Other Plan"),
+        ("service_dates", "2026-11-03, 2026-11-05"),
+    ];
+    let mut seed: u64 = 7;
+    let mut next = move |n: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) as usize % n
+    };
+    let mut signed = 0;
+    for _ in 0..400 {
+        let mut t = base.clone();
+        for _ in 0..next(12) {
+            let key = &keys[next(keys.len())];
+            let (edited, new) = edits[next(edits.len())];
+            let _ = match next(5) {
+                0 => review::decide(&mut t, edited, Action::Correct, new, "r", 1),
+                1 => review::decide(&mut t, key, Action::Approve, "", "r", 1),
+                2 => review::undo(&mut t, edited),
+                3 => review::decide(&mut t, edited, Action::Approve, "", "r", 1),
+                _ => review::approve_checked(&mut t, 1).map(|_| ()),
+            };
+        }
+        for key in &keys {
+            let _ = review::decide(&mut t, key, Action::Approve, "", "r", 2);
+        }
+        if sign(&mut t).is_err() {
+            continue;
+        }
+        signed += 1;
+        let cents = |k: &str| value(&t, k).0.replace('.', "").parse::<i64>().unwrap();
+        assert_eq!(
+            cents("total"),
+            cents("unit_price") * cents("quantity_performed")
+        );
+        assert_eq!(
+            value(&t, "service_dates").0.split(',').count() as i64,
+            cents("quantity_performed")
+        );
+        let fields = review::effective(t.preparation.as_ref().unwrap(), &t.review);
+        assert!(fields
+            .iter()
+            .all(|e| !e.human_provided || e.field.state != FieldState::Checked));
+        review::export(&t).unwrap();
+    }
+    assert!(signed > 20, "only {signed} sequences reached a signature");
 }

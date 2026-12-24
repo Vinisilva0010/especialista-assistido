@@ -99,9 +99,14 @@ pub fn effective(prep: &Preparation, review: &Review) -> Vec<Effective> {
                 correctable: !DERIVED.contains(&f.key.as_str()),
             };
             if let Some(d) = review.decisions.get(&f.key) {
-                if d.action == Action::Correct {
+                if d.action == Action::Correct && e.correctable {
                     e.field.value = d.new_value.clone();
                     e.human_provided = true;
+                    // N4: a typed value is never "checked" against a document.
+                    e.field.state = e
+                        .field
+                        .state
+                        .clamp(FieldState::Uncertain, FieldState::Divergent);
                 }
             }
             e
@@ -208,6 +213,42 @@ fn recheck(prep: &Preparation, fields: &mut [Effective]) {
             );
         }
     }
+    if human(fields, "service_dates") {
+        let mut dates = dates_in(&value(fields, "service_dates").unwrap_or_default());
+        let listed = dates.len();
+        dates.dedup();
+        if dates.len() != listed {
+            flag(
+                fields,
+                "service_dates",
+                "R7",
+                FieldState::Uncertain,
+                "Two sessions on one day: confirm the plan allows it.".into(),
+            );
+        }
+        for key in ["card_number", "authorization_code", "unit_price"] {
+            flag(
+                fields,
+                key,
+                "R4",
+                FieldState::Uncertain,
+                "Service dates were changed: validity was not rechecked for them.".into(),
+            );
+        }
+    }
+    if human(fields, "authorization_date") {
+        let on = value(fields, "authorization_date").unwrap_or_default();
+        let dates = dates_in(&value(fields, "service_dates").unwrap_or_default());
+        if dates.iter().any(|d| *d < on) {
+            flag(
+                fields,
+                "authorization_date",
+                "R4",
+                FieldState::Divergent,
+                "A session happened before this authorization date.".into(),
+            );
+        }
+    }
     // A changed code or operator voids what was looked up with the old one.
     if human(fields, "procedure_code") {
         for key in ["procedure_name", "unit_price"] {
@@ -310,7 +351,7 @@ fn validate(key: &str, value: &str) -> Result<(), String> {
         "quantity_authorized" | "quantity_performed" => {
             value.parse::<u32>().is_ok_and(|n| (1..=999).contains(&n))
         }
-        "unit_price" => parse_cents(value).is_some() && !value.starts_with("BRL"),
+        "unit_price" => parse_cents(value).is_some_and(|c| c > 0) && !value.starts_with("BRL"),
         "authorization_date" | "authorization_valid_until" => valid_date(value),
         "service_dates" => value.split(',').all(|d| valid_date(d.trim())),
         _ => !is_placeholder(value),
@@ -348,13 +389,24 @@ pub fn decide(
         corrected = false;
     }
     let current = get(&fields, key).ok_or("Unknown field.")?;
+    let earlier = task
+        .review
+        .decisions
+        .get(key)
+        .filter(|d| corrected && d.action == Action::Correct)
+        .map(|d| d.reason.clone())
+        .unwrap_or_default();
     let (new_value, reason) = match action {
         Action::Approve => {
             if current.field.value.is_empty() {
                 return Err("A pending field cannot be approved. Correct it or reject it.".into());
             }
-            let reason = if current.field.state == FieldState::Divergent {
-                text(reason, "A reason to approve over a divergence")?
+            let reason = if !reason.trim().is_empty() {
+                text(reason, "A reason")?
+            } else if !earlier.is_empty() {
+                earlier.clone()
+            } else if current.field.state == FieldState::Divergent {
+                return Err("A reason to approve over a divergence is required.".into());
             } else {
                 String::new()
             };
@@ -373,8 +425,11 @@ pub fn decide(
     let (seen_state, seen_notes) = (current.field.state, current.field.notes.clone());
     // A correction changes the field itself: remember how it looks afterwards.
     let old_value = prep.field(key).map(|f| f.value.clone()).unwrap_or_default();
+    if action == Action::Correct {
+        forget_dependents(&mut task.review, key);
+    }
     // Approving a corrected value keeps it a correction.
-    let action = if corrected && action == Action::Approve {
+    let action = if corrected && !DERIVED.contains(&key) && action == Action::Approve {
         Action::Correct
     } else {
         action
@@ -402,9 +457,22 @@ pub fn decide(
     Ok(())
 }
 
+fn forget_dependents(review: &mut Review, key: &str) {
+    let dependents: &[&str] = match key {
+        "procedure_code" => &["procedure_name", "unit_price", "total"],
+        "operator" => &["unit_price", "total"],
+        _ => &[],
+    };
+    for d in dependents {
+        review.decisions.remove(*d);
+    }
+}
+
 pub fn undo(task: &mut Task, key: &str) -> Result<(), String> {
     open_for_review(task)?;
-    task.review.decisions.remove(key);
+    if task.review.decisions.remove(key).is_some() {
+        forget_dependents(&mut task.review, key);
+    }
     Ok(())
 }
 
@@ -489,10 +557,16 @@ pub fn sign(
         ));
     }
     let fields = effective(prep, &task.review);
-    let count = get(&fields, "quantity_performed").and_then(|e| e.field.value.parse().ok());
+    let count: Option<usize> =
+        get(&fields, "quantity_performed").and_then(|e| e.field.value.parse().ok());
     let dates = get(&fields, "service_dates").map(|e| dates_in(&e.field.value));
     if count.is_none() || count != dates.as_ref().map(Vec::len) {
         return Err("Quantity and service dates disagree. Correct one of them.".into());
+    }
+    let price = get(&fields, "unit_price").and_then(|e| parse_cents(&e.field.value));
+    let total = get(&fields, "total").and_then(|e| parse_cents(&e.field.value));
+    if price.zip(count).map(|(p, c)| p * c as i64) != total {
+        return Err("Total does not equal quantity times price.".into());
     }
     let today = date_of(now);
     if dates.iter().flatten().any(|d| *d > today) {

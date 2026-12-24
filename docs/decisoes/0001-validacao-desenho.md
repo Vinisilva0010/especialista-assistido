@@ -72,6 +72,7 @@ Also: placeholder words ("pending", "n/a", and similar) are not proof; an unread
 - **Field:** key, value, state, sources (document, line, excerpt), rule ids, note.
 - **Field decision:** action, old value, new value, reason, timestamp. Signer and role are recorded once, on the signature or rejection that covers the decisions. Identity is self-declared in the MVP (no login).
 - **Correction:** the new value is labeled `human-provided`, never shown as checked from a document. Quantity, service dates, balance, price, total and authorization end date are rechecked. Changing the procedure code voids the procedure name, price and total. Other text is not compared again. Quantity and number of service dates must agree to sign.
+- **Typed values** are at least `uncertain`. Changing service dates reopens card, authorization and price; changing code or operator discards earlier price decisions. Signing also requires total = quantity x price.
 - **Approval validity:** an approval is void if the value changes, the state gets worse, or a new warning appears.
 - **Opening:** fields can be bulk-approved and a guide signed only after the task was opened.
 - **Override:** approving a `divergent` field needs a written reason. A `pending` field cannot be approved: the human fills it, with a reason, or rejects it.

@@ -341,3 +341,40 @@ fn portuguese_and_hidden_text_instructions_are_flagged() {
         assert_eq!(p.flags.len(), 1, "{line}");
     }
 }
+
+#[test]
+fn second_round_edits_are_not_all_checked() {
+    let row = "2026-12-31\nPrice: 50000470 | Motor physiotherapy session | BRL 39.00 | 2026-11-01 to 2026-11-15";
+    let cases = [
+        (
+            "authorization",
+            "AUTHORIZATION SLIP - synthetic document",
+            "AUTHORIZATION SLIP - CANCELLED BY THE PLAN",
+        ),
+        (
+            "attendance",
+            "(fictional)",
+            "(fictional) - 2026-11-24 patient absent",
+        ),
+        (
+            "authorization",
+            "Authorization code: AUT-550010",
+            "Authorization code: AUT-550010\nAuthorization code: pending",
+        ),
+        (
+            "authorization",
+            "already billed: 0",
+            "already billed: 0\nSessions already billed: pending",
+        ),
+        ("prices", "2026-12-31", row),
+        ("prices", "Price: 50000560", "Price: 5000047O"),
+        ("attendance", "CREFITO-X 000000-F", "not informed"),
+        ("attendance", "Marina Lopes", "illegible"),
+    ];
+    for (doc, from, to) in cases {
+        assert!(
+            !not_checked(&mutate(doc, from, to)).is_empty(),
+            "{doc}: {to}"
+        );
+    }
+}

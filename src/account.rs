@@ -17,6 +17,8 @@ pub struct Account {
     pub setup_seconds: u64,
     /// Active time until signature or rejection; long gaps count as 2 minutes.
     pub review_seconds: Option<u64>,
+    /// Wall clock from first opening, so idle time is never hidden.
+    pub elapsed_seconds: Option<u64>,
     /// Negative when reviewing cost more than doing it by hand.
     pub saved_cents: Option<i64>,
     pub prepared_fields: usize,
@@ -28,6 +30,14 @@ pub struct Account {
 pub fn account(task: &Task) -> Account {
     let finished = matches!(task.state, TaskState::Signed | TaskState::Rejected);
     let review_seconds = finished.then_some(task.review.active_seconds);
+    let end = task.review.signature.as_ref().map(|s| s.at).or(task
+        .review
+        .rejection
+        .as_ref()
+        .map(|r| r.at));
+    let elapsed_seconds = end
+        .zip(task.review.opened_at)
+        .map(|(end, start)| end.saturating_sub(start));
     // A rejected guide saves nothing: the work still has to be done by hand.
     let saved_cents = review_seconds.map(|r| {
         let hand = if task.state == TaskState::Signed {
@@ -44,6 +54,7 @@ pub fn account(task: &Task) -> Account {
         compute_cents: COMPUTE_CENTS,
         setup_seconds: SETUP_SECONDS,
         review_seconds,
+        elapsed_seconds,
         saved_cents,
         prepared_fields: task.preparation.as_ref().map_or(0, |p| {
             p.fields.iter().filter(|f| !f.value.is_empty()).count()

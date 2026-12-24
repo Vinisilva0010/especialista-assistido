@@ -111,7 +111,8 @@ function renderAccount() {
     h('div', {}, h('span', {}, label), h('strong', {}, value), extra ? h('small', {}, extra) : null);
   $('account').replaceChildren(
     item('By hand', clock(a.hand_seconds), 'guess'),
-    item('Your review', a.review_seconds === null ? 'running' : clock(a.review_seconds), 'active time'),
+    item('Your review', a.review_seconds === null ? 'running' : clock(a.review_seconds),
+      a.elapsed_seconds === null ? 'active time, gaps capped at 2:00' : `active, ${clock(a.elapsed_seconds)} elapsed`),
     item('Saved', a.saved_cents === null ? '-' : brl(a.saved_cents), `at ${brl(a.clerk_cents_per_hour)}/h, guess`),
     item('Corrected', `${a.corrected_fields}/${a.prepared_fields}`, `${a.false_ok} false OK`),
     item('Compute', brl(a.compute_cents), 'local rules'),
@@ -175,6 +176,7 @@ function fieldCard(task, f) {
       open(task) ? h('button', { type: 'button', onclick: () => act('undo', { field: f.key }) }, 'Undo') : null);
   } else if (open(task)) {
     controls = h('div', { class: 'row' },
+      f.human_provided && f.correctable ? h('button', { type: 'button', onclick: () => act('undo', { field: f.key }) }, 'Undo correction') : null,
       f.value ? h('button', { type: 'button', class: 'ok', onclick: f.state === 'divergent' ? ask('approve') : () => act('approve', { field: f.key }) }, 'Approve') : null,
       f.correctable ? h('button', { type: 'button', onclick: ask('correct') }, 'Correct') : null,
       h('button', { type: 'button', class: 'no', onclick: ask('reject-field') }, 'Reject'));

@@ -88,7 +88,7 @@ enum Read {
 
 /// Words people type where a value is still missing. Never proof.
 pub fn is_placeholder(value: &str) -> bool {
-    const WORDS: [&str; 13] = [
+    const WORDS: [&str; 19] = [
         "pending",
         "pendente",
         "n/a",
@@ -102,6 +102,12 @@ pub fn is_placeholder(value: &str) -> bool {
         "x",
         "xxx",
         "a confirmar",
+        "not informed",
+        "nao informado",
+        "não informado",
+        "illegible",
+        "ilegivel",
+        "ilegível",
     ];
     WORDS.contains(&value.trim().to_lowercase().as_str())
 }
@@ -134,10 +140,11 @@ fn read(docs: &[Document], doc: &str, key: &str) -> Read {
         .iter()
         .filter(|d| d.name == doc)
         .flat_map(|d| d.values(key))
-        .filter(|(v, _)| !v.is_empty() && !is_placeholder(v))
+        .filter(|(v, _)| !v.is_empty())
         .collect::<Vec<_>>();
     match all.len() {
         0 => Read::Missing,
+        _ if all.iter().all(|(v, _)| is_placeholder(v)) => Read::Missing,
         _ if all.iter().any(|(v, _)| *v != all[0].0) => {
             Read::Conflict(all.into_iter().map(|(_, s)| s).collect())
         }
@@ -317,7 +324,7 @@ fn sessions(docs: &[Document]) -> Sessions {
         ));
     }
     for (i, line) in doc.lines.iter().enumerate() {
-        if i == 0 && !line.contains(':') {
+        if i == 0 && line.trim() == "ATTENDANCE LIST - synthetic document" {
             continue;
         }
         let key = line.split_once(':').map(|(k, _)| k.trim());
@@ -343,7 +350,8 @@ fn sessions(docs: &[Document]) -> Sessions {
             && valid_time(time)
             && [professional, council]
                 .iter()
-                .all(|p| !p.is_empty() && !p.contains('?') && !is_placeholder(p));
+                .all(|p| !p.is_empty() && !p.contains('?') && !is_placeholder(p))
+            && council.chars().any(|c| c.is_ascii_digit());
         let reason = if !readable {
             Some((Uncertain, "is unreadable"))
         } else if date > today.as_str() {
@@ -420,7 +428,7 @@ fn price_rows(docs: &[Document], code: &str) -> (Vec<PriceRow>, Vec<Source>) {
                 to: to.into(),
                 source,
             }),
-            Some((row_code, ..)) if !row_code.contains('?') => {}
+            Some((row_code, ..)) if row_code.bytes().all(|c| c.is_ascii_digit()) => {}
             _ => unreadable.push(source),
         }
     }
@@ -528,6 +536,13 @@ fn attendance_identity(docs: &[Document], fields: &mut [Field]) {
 
 /// A line the rules do not understand may change the claim, so a person reads it.
 fn unread_lines(docs: &[Document], fields: &mut [Field]) {
+    const TITLES: [(&str, &str); 4] = [
+        ("card", "HEALTH PLAN CARD - synthetic document"),
+        ("authorization", "AUTHORIZATION SLIP - synthetic document"),
+        ("attendance", "ATTENDANCE LIST - synthetic document"),
+        ("prices", "CONTRACT PRICE TABLE - synthetic document"),
+    ];
+    const CLINIC_LINE: &str = "Clinic: Clinica Passo Firme (fictional)";
     let known: [(&str, &[&str], &[&str]); 4] = [
         (
             "card",
@@ -558,7 +573,6 @@ fn unread_lines(docs: &[Document], fields: &mut [Field]) {
         (
             "attendance",
             &[
-                "Clinic",
                 "Beneficiary",
                 "Card number",
                 "Procedure code",
@@ -576,8 +590,10 @@ fn unread_lines(docs: &[Document], fields: &mut [Field]) {
         };
         for (i, line) in doc.lines.iter().enumerate() {
             let key = line.split_once(':').map(|(k, _)| k.trim());
-            let header = i == 0 && key.is_none();
-            if header || line.trim().is_empty() || key.is_some_and(|k| keys.contains(&k)) {
+            let header = i == 0 && TITLES.contains(&(name, line.trim()));
+            let clinic = name == "attendance" && line.trim() == CLINIC_LINE;
+            if header || clinic || line.trim().is_empty() || key.is_some_and(|k| keys.contains(&k))
+            {
                 continue;
             }
             let note = format!(
@@ -778,6 +794,16 @@ pub fn prepare(docs: &[Document]) -> Preparation {
         .collect();
     let mut unit_price = Field::new("unit_price", "Unit price (BRL)");
     let mut price_cents = None;
+    // Another price for part of the period makes the choice ambiguous.
+    let conflicting = covering.first().is_some_and(|first| {
+        rows.iter()
+            .any(|r| r.cents != first.cents && dates.iter().any(|d| *d >= r.from && *d <= r.to))
+    });
+    let covering = if conflicting {
+        rows.iter().collect()
+    } else {
+        covering
+    };
     match covering.as_slice() {
         [row] => {
             unit_price.value = money(row.cents);
