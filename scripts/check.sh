@@ -15,4 +15,5 @@ cargo fmt --check
 cargo clippy --locked --all-targets --quiet -- -D warnings
 cargo test --locked --quiet
 cargo build --locked --release --quiet
+./target/release/assisted-specialist evals
 echo "All checks passed."

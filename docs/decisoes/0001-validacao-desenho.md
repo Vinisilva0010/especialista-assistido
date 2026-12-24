@@ -67,9 +67,9 @@ A missing or unreadable operand never passes: the result is `pending` or `uncert
 
 - **Task:** id, four documents, responsible role, deadline, risk (amount in BRL), state `queued -> prepared -> signed | rejected`. Preparation failure gives `failed`.
 - **Field:** key, value, state, sources (document, line, excerpt), rule ids, note.
-- **Field decision:** action, old value, new value, reason, signer, role, timestamp.
-- **Correction:** the new value is labeled `human-provided`, never shown as checked from a document. Cross-checks are rerun.
-- **Override:** signing over a `divergent` or `pending` field needs a written reason.
+- **Field decision:** action, old value, new value, reason, timestamp. Signer and role are recorded once, on the signature or rejection that covers the decisions. Identity is self-declared in the MVP (no login).
+- **Correction:** the new value is labeled `human-provided`, never shown as checked from a document. Quantity, balance, price, total and authorization end date are rechecked; other text is not compared again.
+- **Override:** approving a `divergent` field needs a written reason. A `pending` field cannot be approved: the human fills it, with a reason, or rejects it.
 - **Signature:** bound to a hash of documents and final values. Any later change voids it and blocks export.
 
 ## Account per task

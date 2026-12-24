@@ -1,7 +1,31 @@
-use assisted_specialist::{server, store::Store};
+use assisted_specialist::{evals, server, store::Store};
 use std::{path::PathBuf, process::exit, sync::Arc, sync::Mutex};
 
+/// Runs the cases recorded from human corrections. Exit code 1 blocks a release.
+fn run_evals() {
+    let cases = evals::load(&PathBuf::from(".data/evals.jsonl")).unwrap_or_else(|e| {
+        eprintln!("Could not read eval cases ({e}). Run: ./scripts/dev.sh --reset");
+        exit(1)
+    });
+    let failed: Vec<_> = cases.iter().filter(|c| !c.passes()).collect();
+    for c in &failed {
+        println!("FAIL {} (shown as checked, human refused it)", c.id);
+    }
+    let false_ok = cases.iter().filter(|c| c.was_false_ok()).count();
+    println!(
+        "{} eval cases, {} failing, {false_ok} false OK at review time",
+        cases.len(),
+        failed.len()
+    );
+    if !failed.is_empty() {
+        exit(1)
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("evals") {
+        return run_evals();
+    }
     let port: u16 = match std::env::var("PORT") {
         Ok(p) => p.parse().unwrap_or_else(|_| {
             eprintln!("PORT must be a number. Run: PORT=8787 ./scripts/dev.sh");
@@ -33,5 +57,5 @@ fn main() {
         exit(1)
     });
     println!("Review desk ready (synthetic data only): http://127.0.0.1:{port}");
-    server::serve(http, Arc::new(Mutex::new(store)));
+    server::serve(http, Arc::new(Mutex::new(store)), port);
 }

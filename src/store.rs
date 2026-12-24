@@ -2,6 +2,7 @@
 
 use crate::docs::{load_task, Document, TaskMeta};
 use crate::prepare::{prepare, Preparation};
+use crate::review::Review;
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path, path::PathBuf};
 
@@ -22,6 +23,8 @@ pub struct Task {
     pub docs: Vec<Document>,
     pub source_dir: PathBuf,
     pub preparation: Option<Preparation>,
+    #[serde(default)]
+    pub review: Review,
 }
 
 pub struct Store {
@@ -53,6 +56,7 @@ impl Store {
                     docs,
                     source_dir: dir,
                     preparation: None,
+                    review: Review::default(),
                 });
             }
         }
