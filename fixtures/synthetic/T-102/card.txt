@@ -1,0 +1,5 @@
+HEALTH PLAN CARD - synthetic document
+Operator: Horizonte Saude (fictional)
+Beneficiary: Rafael Prado Lima
+Card number: HZ-0002-7781-09
+Valid until: 2027-06-30

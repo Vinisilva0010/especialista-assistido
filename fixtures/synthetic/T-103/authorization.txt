@@ -1,0 +1,12 @@
+AUTHORIZATION SLIP - synthetic document
+Operator: Horizonte Saude (fictional)
+Beneficiary: Joana Farias Rocha
+Card number: HZ-0003-4410-77
+Authorization code: AUT-550043
+Authorized on: 2026-10-28
+Valid from: 2026-11-01
+Valid until: 2026-12-31
+Procedure code: 50000470
+Procedure name: Motor physiotherapy session
+Sessions authorized: 10
+Sessions already billed: 0

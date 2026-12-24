@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review Desk - claim guide check</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="masthead">
+    <div>
+      <h1>Check the claim guide. <em>You sign it.</em></h1>
+      <p>Physiotherapy session guide, prepared from four documents. Synthetic data. Nothing is sent.</p>
+    </div>
+    <button type="button" id="guide-open" class="ghost">See how it works</button>
+  </header>
+  <section id="account" class="account" aria-label="Account for this task"></section>
+  <main class="desk">
+    <nav id="queue" class="queue" aria-label="Task queue"></nav>
+    <section id="docs" class="docs" aria-label="Source documents"></section>
+    <section id="guide-form" class="form" aria-label="Prepared guide"></section>
+  </main>
+  <svg id="wire" aria-hidden="true"></svg>
+  <div id="toast" role="alert" hidden></div>
+  <div id="balloon" class="balloon" role="dialog" aria-labelledby="balloon-title" hidden>
+    <h2 id="balloon-title"></h2>
+    <p id="balloon-text"></p>
+    <div class="row">
+      <button type="button" id="balloon-next" class="primary">Next</button>
+      <button type="button" id="balloon-close" class="ghost">Close guide</button>
+    </div>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

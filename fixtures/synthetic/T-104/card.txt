@@ -1,0 +1,5 @@
+HEALTH PLAN CARD - synthetic document
+Operator: Horizonte Saude (fictional)
+Beneficiary: Pedro Nunes Teles
+Card number: HZ-0004-9021-33
+Valid until: 2027-06-30

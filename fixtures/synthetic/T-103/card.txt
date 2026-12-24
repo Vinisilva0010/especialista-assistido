@@ -1,0 +1,5 @@
+HEALTH PLAN CARD - synthetic document
+Operator: Horizonte Saude (fictional)
+Beneficiary: Joana Farias Rocha
+Card number: HZ-0003-4410-77
+Valid until: 2027-06-30

@@ -1,0 +1,5 @@
+HEALTH PLAN CARD - synthetic document
+Operator: Horizonte Saude (fictional)
+Beneficiary: Carla Mendes Souza
+Card number: HZ-0001-2233-45
+Valid until: 2027-06-30
