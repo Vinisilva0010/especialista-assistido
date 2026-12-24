@@ -59,7 +59,7 @@ label { display: block; font-weight: 700; margin-top: 8px; }
 .account {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 28px;
+  gap: 4px 18px;
   padding: 6px 18px;
   background: var(--ink);
   color: var(--sheet);
@@ -106,7 +106,7 @@ label { display: block; font-weight: 700; margin-top: 8px; }
 .line b { color: var(--soft); text-align: right; font-weight: 400; }
 .line.cited { background: var(--amber-fill); font-weight: 700; box-shadow: inset 5px 0 0 var(--ink); }
 .line.instruction { background: var(--red-fill); }
-.alert { margin-bottom: 12px; padding: 10px 12px; background: var(--red-fill); border: 2px solid var(--red); color: var(--red); font-weight: 700; }
+.alert { position: sticky; top: -14px; z-index: 2; margin-bottom: 12px; padding: 10px 12px; background: var(--red-fill); border: 2px solid var(--red); color: var(--red); font-weight: 700; }
 
 .group { margin: 6px 0 8px; }
 .field {
