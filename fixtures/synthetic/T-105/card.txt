@@ -1,0 +1,5 @@
+HEALTH PLAN CARD - synthetic document
+Operator: Horizonte Saude (fictional)
+Beneficiary: Lucia Barros Vidal
+Card number: HZ-0005-1188-52
+Valid until: 2027-06-30

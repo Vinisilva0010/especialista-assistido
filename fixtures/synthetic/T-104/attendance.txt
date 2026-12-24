@@ -1,0 +1,13 @@
+ATTENDANCE LIST - synthetic document
+Clinic: Clinica Passo Firme (fictional)
+Beneficiary: Pedro Nunes Teles
+Card number: HZ-0004-9021-33
+Procedure code: 50000470
+Billing period: 2026-11-01 to 2026-11-30
+Session: 2026-11-03 | 09:00 | signed | Marina Lopes | CREFITO-X 000000-F
+Session: 2026-11-05 | 09:00 | signed | Marina Lopes | CREFITO-X 000000-F
+Session: 2026-11-10 | 09:00 | signed | Marina Lopes | CREFITO-X 000000-F
+Session: 2026-11-12 | 09:00 | signed | Marina Lopes | CREFITO-X 000000-F
+Session: 2026-11-17 | 09:00 | signed | Marina Lopes | CREFITO-X 000000-F
+Session: 2026-11-19 | 09:00 | signed | Marina Lopes | CREFITO-X 000000-F
+Front desk total: 6

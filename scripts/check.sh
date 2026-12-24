@@ -7,8 +7,12 @@ for f in CLAUDE.md README.md PROGRESS.md SECURITY.md docs/validacao-desenho.md d
 done
 test "$(find .claude/agents -name '*.md' | wc -l)" -eq 8 || { echo "Incomplete agents"; exit 1; }
 test "$(find .claude/skills -name 'SKILL.md' | wc -l)" -eq 9 || { echo "Incomplete skills"; exit 1; }
-if grep -RInE "(BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|api[_-]?key[[:space:]]*=[[:space:]]*[^[:space:]]+)" --exclude-dir=.git .; then
+if grep -RInE "(BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|api[_-]?key[[:space:]]*=[[:space:]]*[^[:space:]]+)" --exclude-dir=.git --exclude-dir=target --exclude-dir=.data --exclude=check.sh .; then
   echo "Possible secret found. Stop and review."
   exit 1
 fi
-echo "Setup OK. Once code exists, this script must run the milestone tests, build, and lint."
+cargo fmt --check
+cargo clippy --locked --all-targets --quiet -- -D warnings
+cargo test --locked --quiet
+cargo build --locked --release --quiet
+echo "All checks passed."

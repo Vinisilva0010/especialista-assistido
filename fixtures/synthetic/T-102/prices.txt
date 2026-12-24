@@ -1,0 +1,4 @@
+CONTRACT PRICE TABLE - synthetic document
+Operator: Horizonte Saude (fictional)
+Price: 50000470 | Motor physiotherapy session | BRL 42.50 | 2026-01-01 to 2026-12-31
+Price: 50000560 | Respiratory physiotherapy session | BRL 39.00 | 2026-01-01 to 2026-12-31
