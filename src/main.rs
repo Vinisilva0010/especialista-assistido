@@ -14,6 +14,17 @@ fn main() {
         eprintln!("Could not load local state ({e}). Run: ./scripts/dev.sh --reset");
         exit(1)
     });
+    let mut store = store;
+    loop {
+        match store.work_one() {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(e) => {
+                eprintln!("Could not save local state ({e}). Run: ./scripts/dev.sh --reset");
+                exit(1)
+            }
+        }
+    }
     let http = tiny_http::Server::http(("127.0.0.1", port)).unwrap_or_else(|e| {
         eprintln!(
             "Could not listen on port {port} ({e}). Run: PORT={} ./scripts/dev.sh",

@@ -1,6 +1,7 @@
 //! Task queue and local state, kept in a Git-ignored folder.
 
 use crate::docs::{load_task, Document, TaskMeta};
+use crate::prepare::{prepare, Preparation};
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path, path::PathBuf};
 
@@ -20,6 +21,7 @@ pub struct Task {
     pub state: TaskState,
     pub docs: Vec<Document>,
     pub source_dir: PathBuf,
+    pub preparation: Option<Preparation>,
 }
 
 pub struct Store {
@@ -50,6 +52,7 @@ impl Store {
                     state: TaskState::Queued,
                     docs,
                     source_dir: dir,
+                    preparation: None,
                 });
             }
         }
@@ -65,6 +68,23 @@ impl Store {
         let tmp = self.data_dir.join("state.json.tmp");
         fs::write(&tmp, serde_json::to_vec_pretty(&self.tasks)?)?;
         fs::rename(tmp, self.data_dir.join("state.json"))
+    }
+
+    /// Takes the next queued task. Returns false when the queue is empty.
+    pub fn work_one(&mut self) -> io::Result<bool> {
+        let Some(task) = self.tasks.iter_mut().find(|t| t.state == TaskState::Queued) else {
+            return Ok(false);
+        };
+        // A task with no readable document at all cannot be prepared.
+        if task.docs.iter().all(|d| d.lines.is_empty()) {
+            task.state = TaskState::Failed;
+        } else {
+            task.preparation = Some(prepare(&task.docs));
+            task.state = TaskState::Prepared;
+        }
+        eprintln!("task {} -> {:?}", task.meta.id, task.state);
+        self.save()?;
+        Ok(true)
     }
 
     pub fn task_mut(&mut self, id: &str) -> Option<&mut Task> {
