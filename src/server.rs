@@ -95,6 +95,7 @@ fn route(request: &mut Request, store: &Mutex<Store>, port: u16) -> Reply {
         (Method::Get, "/") => return reply(200, "text/html; charset=utf-8", INDEX),
         (Method::Get, "/app.css") => return reply(200, "text/css; charset=utf-8", CSS),
         (Method::Get, "/app.js") => return reply(200, "text/javascript; charset=utf-8", JS),
+        (Method::Get, "/favicon.ico") => return reply(204, "image/x-icon", ""),
         _ => {}
     }
     let Some(path) = url.strip_prefix("/api/tasks") else {
